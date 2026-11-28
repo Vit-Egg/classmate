@@ -9,7 +9,7 @@ import { getTimetable, getTimetableWeek } from "./sync";
 import type { User } from "./session";
 
 export type CalKind = "test" | "task" | "change" | "event" | "other";
-export type CalEvent = { /** id vlastní události (jen u druhu „other“) */ id?: number; /** smí ji přihlášený upravit (autor nebo správce) */ editable?: boolean; note?: string; start?: string; end?: string; date: string; kind: CalKind; title: string; sub?: string; href: string; time?: string; done?: boolean; cancelled?: boolean; /** už proběhlo (zobrazí se vyšedle) */ past?: boolean };
+export type CalEvent = { /** id vlastní události (jen u druhu „other“) */ id?: number; /** smí ji přihlášený upravit (autor nebo správce) */ editable?: boolean; note?: string; start?: string; end?: string; date: string; kind: CalKind; title: string; sub?: string; href: string; time?: string; done?: boolean; cancelled?: boolean; /** soukromá vlastní událost (vidí ji jen autor) */ private?: boolean; /** už proběhlo (zobrazí se vyšedle) */ past?: boolean };
 
 export const KINDS: { id: CalKind; label: string }[] = [
   { id: "test", label: "Testy a zkoušení" },
@@ -93,6 +93,7 @@ export async function calendarEvents(user: User, from: string, to: string, kinds
         note: e.note, start: e.start_time ?? undefined, end: e.end_time ?? undefined,
         time: e.start_time ? (e.end_time ? `${e.start_time}–${e.end_time}` : e.start_time) : undefined,
         href: "/kalendar", editable: canEdit({ created_by: e.user_id, private: e.private }, user),
+        private: e.private ? true : undefined,
       });
   }
 

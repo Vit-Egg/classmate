@@ -9,7 +9,7 @@ import { hashPassword, randomToken, sha256, verifyPasswordAsync } from "@/lib/cr
 import { get, rateLimit, run } from "@/lib/db";
 import { jsonSchema, toolByName, tools } from "@/lib/mcp/tools";
 import { originOf } from "@/lib/oauth";
-import { ServiceError } from "@/lib/services";
+import { ConflictError, ServiceError } from "@/lib/services";
 import { clientIp, USER_SELECT, type User } from "@/lib/session";
 import { verifySecondFactor } from "@/lib/twofa";
 
@@ -91,6 +91,7 @@ async function callTool(req: Request, user: User, name: string, args: Record<str
     const out = data === undefined ? { ok: true } : data;
     return method === "GET" ? replyCached(req, out, rid) : reply(out, 200, rid);
   } catch (e) {
+    if (e instanceof ConflictError) return fail(409, "conflict", e.message, rid);
     if (e instanceof ServiceError) {
       if (/neexistuje|nenalezen|nenalezena/i.test(e.message)) return fail(404, "not_found", e.message, rid);
       if (/není (u téhle třídy |ve vaší třídě )?(zapnut|zapnuté)|nejsou zapnut|není zapnut|nejsou u téhle třídy zapnut/i.test(e.message)) return fail(409, "module_disabled", e.message, rid);
@@ -102,8 +103,8 @@ async function callTool(req: Request, user: User, name: string, args: Record<str
 }
 
 /** Prázdné tělo je {}; null = neplatný JSON nebo ne objekt. */
-async function readBody(req: Request): Promise<Record<string, unknown> | null> {
-  const text = (await readText(req, 512 * 1024)).trim();
+async function readBody(req: Request, limit = 512 * 1024): Promise<Record<string, unknown> | null> {
+  const text = (await readText(req, limit)).trim();
   if (!text) return {};
   try {
     const v = JSON.parse(text);
@@ -167,7 +168,8 @@ async function handle(req: Request): Promise<Response> {
     for (const k of new Set(url.searchParams.keys())) query[k] = url.searchParams.getAll(k);
     let body: Record<string, unknown> = {};
     if (method !== "GET") {
-      const b = await readBody(req);
+      // poznámky z aplikací posílají celý dokument a tabuli (kresby) – ty smí být větší
+      const b = await readBody(req, path.startsWith("/notes") ? 10 * 1024 * 1024 : 512 * 1024);
       if (b === null) return fail(400, "invalid_body", "Tělo musí být platný JSON objekt (nebo je moc velké).", rid);
       body = b;
     }

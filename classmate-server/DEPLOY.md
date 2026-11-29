@@ -11,11 +11,11 @@ Jsou dvě cesty:
 
 ## CasaOS krok za krokem
 
-1. **Doména v Cloudflare.** Doména (např. classmate.cz) musí používat DNS od Cloudflare (bezplatný tarif stačí).
+1. **Doména v Cloudflare.** Doména (např. mojeskola.cz) musí používat DNS od Cloudflare (bezplatný tarif stačí).
 2. **Tunel.** V Cloudflare otevři Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared. Zkopíruj token z příkazu pro Docker.
    V záložce Public Hostname přidej svou doménu a jako službu nastav `HTTP` a `classmate:3000`.
 3. **Instalace.** V CasaOS otevři App Store → Custom Install (ikona +) → Import a vlož obsah souboru `deploy/casaos/docker-compose.yml`. Doplň hodnoty označené `ZMĚŇ`:
-   - `PUBLIC_URL`: adresa aplikace, třeba `https://classmate.cz`,
+   - `PUBLIC_URL`: adresa aplikace, třeba `https://trida.mojeskola.cz`,
    - `APP_SECRET`: aspoň 32 náhodných znaků (`openssl rand -base64 48`). **Zálohuj ji zvlášť.**
    - `SETUP_TOKEN`: libovolný kód pro první spuštění,
    - `OPERATOR_NAME` a `CONTACT_EMAIL`: kdo aplikaci provozuje (ukazuje se v zásadách ochrany osobních údajů),
@@ -77,11 +77,11 @@ Databáze se při startu sama převede na novou verzi (migrace v `src/lib/migrat
 ## E-maily (doporučeno)
 
 Bez e-mailu nejde obnovit zapomenuté heslo (musí ho nastavit správce), poslat pozvánky e-mailem ani posílat upozornění.
-Pro classmate.cz (DNS v Cloudflare) je doporučené nastavení: **odesílání přes Resend, příjem přes Cloudflare Email Routing**.
+Pro doménu v Cloudflare (třeba mojeskola.cz) je doporučené nastavení: **odesílání přes Resend, příjem přes Cloudflare Email Routing**.
 
 ### Odesílání: Resend (zdarma 3 000 e-mailů měsíčně, nejvýš 100 denně)
 
-1. Založ účet na resend.com a přidej doménu `classmate.cz`. Resend nabídne automatické přidání DNS záznamů do Cloudflare (DKIM a SPF pro odesílání); jinak je zkopíruj ručně.
+1. Založ účet na resend.com a přidej doménu `mojeskola.cz`. Resend nabídne automatické přidání DNS záznamů do Cloudflare (DKIM a SPF pro odesílání); jinak je zkopíruj ručně.
 2. Vytvoř API klíč jen s oprávněním „Sending access“.
 3. Do nastavení kontejneru:
    ```
@@ -89,7 +89,7 @@ Pro classmate.cz (DNS v Cloudflare) je doporučené nastavení: **odesílání p
    SMTP_PORT=465
    SMTP_USER=resend
    SMTP_PASS=<API klíč>
-   SMTP_FROM=Classmate <info@classmate.cz>
+   SMTP_FROM=Classmate <info@mojeskola.cz>
    SMTP_PROVIDER_NAME=Resend
    ```
 4. Restartuj kontejner a ve **Správě → E-maily** pošli zkušební e-mail.
@@ -100,12 +100,12 @@ jejich podmínek mohou do e-mailů přidávat své logo.
 
 ### Příjem: Cloudflare Email Routing (zdarma)
 
-1. V Cloudflare → classmate.cz → **Email → Email Routing** zapni routing (přidá MX a SPF záznamy).
-2. Přidej pravidlo `info@classmate.cz` → tvůj osobní e-mail (třeba Gmail) a potvrď ho.
-3. Volitelně v Gmailu: **Nastavení → Účty → Odesílat poštu jako** `info@classmate.cz` přes `smtp.resend.com` (port 465, uživatel `resend`, heslo = API klíč), ať jde odpovídat z info@.
+1. V Cloudflare → mojeskola.cz → **Email → Email Routing** zapni routing (přidá MX a SPF záznamy).
+2. Přidej pravidlo `info@mojeskola.cz` → tvůj osobní e-mail (třeba Gmail) a potvrď ho.
+3. Volitelně v Gmailu: **Nastavení → Účty → Odesílat poštu jako** `info@mojeskola.cz` přes `smtp.resend.com` (port 465, uživatel `resend`, heslo = API klíč), ať jde odpovídat z info@.
 
 ### DNS: na co si dát pozor
 
-- **SPF smí být na doméně jen jeden** TXT záznam začínající `v=spf1`. Email Routing ho přidá na `classmate.cz`; Resend používá vlastní SPF na subdoméně `send.classmate.cz`, takže se nepřekrývají.
-- Přidej **DMARC**: TXT záznam `_dmarc.classmate.cz` s hodnotou `v=DMARC1; p=none; rua=mailto:info@classmate.cz`. Až e-maily pár týdnů chodí bez problémů, změň `p=none` na `p=quarantine`.
+- **SPF smí být na doméně jen jeden** TXT záznam začínající `v=spf1`. Email Routing ho přidá na `mojeskola.cz`; Resend používá vlastní SPF na subdoméně `send.mojeskola.cz`, takže se nepřekrývají.
+- Přidej **DMARC**: TXT záznam `_dmarc.mojeskola.cz` s hodnotou `v=DMARC1; p=none; rua=mailto:info@mojeskola.cz`. Až e-maily pár týdnů chodí bez problémů, změň `p=none` na `p=quarantine`.
 - Školní servery (ssps.cz) mohou e-maily z nové domény zpočátku dávat do spamu. Před rozesláním pozvánek si pošli jednu zkušebně na svůj školní e-mail.

@@ -33,7 +33,7 @@ Nastavení se čte z `android/gradle.properties`, z `android/local.properties` (
 
 | Klíč | Význam | Výchozí |
 | --- | --- | --- |
-| `classmate.baseUrl` | adresa serveru třídy | `https://classmate.cz` |
+| `classmate.baseUrl` | adresa serveru třídy | `https://app.classmate.cz` |
 | `classmate.debugBaseUrl` | totéž jen pro ladicí sestavení (např. `http://10.0.2.2:3000` = server na tomhle počítači z emulátoru) | jako `baseUrl` |
 | `firebase.projectId`, `firebase.appId`, `firebase.apiKey`, `firebase.senderId` | údaje Firebase projektu, viz [docs/FIREBASE.md](docs/FIREBASE.md) | prázdné = bez push přes Firebase |
 

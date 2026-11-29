@@ -23,7 +23,7 @@ val baseUrl = prop("classmate.baseUrl", "https://aplikace.classmate.cz").trimEnd
 val debugBaseUrl = prop("classmate.debugBaseUrl", baseUrl).trimEnd('/')
 
 // Odkud aplikace zjišťuje, že vyšla nová verze (soubor latest.json). Prázdné = bez kontroly (Google Play, vlastní sestavení). Ladicí sestavení kontrolu nemá.
-val updateUrl = prop("classmate.updateUrl", "https://classmate.cz/app/latest.json")
+val updateUrl = prop("classmate.updateUrl", "$baseUrl/app/latest.json")
 
 android {
     namespace = "cz.classmate.app"

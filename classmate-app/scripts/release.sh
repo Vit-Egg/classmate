@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 LANDING="${CLASSMATE_SERVER:-$ROOT/../classmate-server}"
-SITE="${CLASSMATE_SITE:-https://classmate.cz}"
+SITE="${CLASSMATE_SITE:-https://app.classmate.cz}"
 PUSH=0
 if [[ "${1:-}" == "--push" ]]; then PUSH=1; shift; fi
 

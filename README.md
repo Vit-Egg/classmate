@@ -6,6 +6,15 @@ Každá třída si Classmate provozuje sama na vlastním serveru, třeba na dom�
 
 > Classmate se sám nepřipojuje k žádnému školnímu systému ani jídelně a není oficiální aplikací žádné školy ani firmy. Data z jiných služeb si každý může připojit sám přes vlastní widgety, pluginy a kalendář.
 
+## Další verze Classmate
+
+Tohle je **Classmate třídy** (web, který si provozuje jedna třída). Pro jednotlivé studenty je tu
+[Classmate pro Windows a Android](https://github.com/Vit-Egg/classmate-native), který se k webu třídy umí připojit
+a synchronizovat s ním poznámky, úkoly, testy a události. Přehled všech verzí: [classmate.cz](https://classmate.cz) a
+[Vit-Egg/classmate.cz](https://github.com/Vit-Egg/classmate.cz).
+
+Classmate je **open source pod licencí MIT**: můžeš ho používat, upravovat a provozovat pro svou třídu zdarma.
+
 ## Co je v repozitáři
 
 | Složka | Obsah |
@@ -52,6 +61,6 @@ Chyby a nápady hlas přes [Issues](https://github.com/Vit-Egg/classmate/issues)
 
 ## Autoři a licence
 
-Classmate původně vytvořil **Šimon Plojhar** ([plojharsim.cz](https://plojharsim.cz)). Děkujeme mu za poskytnutí kódu původního Classmate. Tuhle verzi pro jednu třídu upravuje a udržuje **vitegg**.
+Classmate původně vytvořil **Šimon Plojhar** ([plojharsim.cz](https://plojharsim.cz)). Děkujeme mu za poskytnutí kódu původního Classmate. Tuhle verzi upravuje a udržuje **vitegg** ([Vit-Egg](https://github.com/Vit-Egg)).
 
 Zveřejněno pod licencí [MIT](LICENSE).

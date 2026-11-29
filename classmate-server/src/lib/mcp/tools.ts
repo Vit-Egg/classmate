@@ -204,9 +204,9 @@ export const tools: Tool[] = [
     name: "list_notes",
     title: "Poznámky",
     description: "Poznámky uživatele (soukromé). Lze hledat (bez ohledu na diakritiku a velikost písmen) a filtrovat podle předmětu. Obsah celé poznámky vrací get_note.",
-    schema: z.object({ query: z.string().max(200).optional().describe("Hledaný text v názvu a obsahu"), subject_id: id("předmětu").optional() }),
+    schema: z.object({ query: z.string().max(200).optional().describe("Hledaný text v názvu a obsahu"), subject_id: id("předmětu").optional(), all: z.boolean().optional().describe("Všechny poznámky místo prvních 100 (synchronizace v aplikaci)") }),
     annotations: read,
-    run(user, a: { query?: string; subject_id?: number }) {
+    run(user, a: { query?: string; subject_id?: number; all?: boolean }) {
       const fold = (s: string) => [...s].map((c) => c.normalize("NFD")[0].toLowerCase()).join("");
       const q = fold((a.query ?? "").trim());
       const rows = all<{ id: number; title: string; text: string; pinned: number; updated_at: number; subject: string | null }>(
@@ -214,7 +214,7 @@ export const tools: Tool[] = [
          WHERE n.user_id = ? AND n.deleted_at IS NULL ${a.subject_id ? "AND n.subject_id = ?" : ""} ORDER BY n.pinned DESC, n.updated_at DESC`,
         ...(a.subject_id ? [user.id, a.subject_id] : [user.id]),
       ).filter((n) => !q || fold(n.title).includes(q) || fold(n.text).includes(q));
-      return { notes: rows.slice(0, 100).map((n) => ({ id: n.id, title: n.title, subject: n.subject ?? undefined, pinned: !!n.pinned, updated: new Date(n.updated_at).toISOString(), preview: n.text.replace(/\s+/g, " ").slice(0, 160), shared: svc.isNoteShared(n as any, user) })) };
+      return { notes: rows.slice(0, a.all ? 5000 : 100).map((n) => ({ id: n.id, title: n.title, subject: n.subject ?? undefined, pinned: !!n.pinned, updated: new Date(n.updated_at).toISOString(), preview: n.text.replace(/\s+/g, " ").slice(0, 160), shared: svc.isNoteShared(n as any, user) })) };
     },
   },
   {

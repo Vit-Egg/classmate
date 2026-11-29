@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { z } from "zod";
 import { audit } from "@/lib/audit";
 import { listDevices, registerDevice, revokeDevice, revokeUserDevice } from "@/lib/app-devices";
@@ -9,7 +10,8 @@ import { hashPassword, randomToken, sha256, verifyPasswordAsync } from "@/lib/cr
 import { get, rateLimit, run } from "@/lib/db";
 import { jsonSchema, toolByName, tools } from "@/lib/mcp/tools";
 import { originOf } from "@/lib/oauth";
-import { ConflictError, ServiceError } from "@/lib/services";
+import { ImageError, getImage, imagePath, saveImage } from "@/lib/images";
+import { ConflictError, ServiceError, editableNote, readableNote } from "@/lib/services";
 import { clientIp, USER_SELECT, type User } from "@/lib/session";
 import { verifySecondFactor } from "@/lib/twofa";
 
@@ -145,6 +147,35 @@ async function handle(req: Request): Promise<Response> {
     if (dev && method === "DELETE") {
       revokeUserDevice(user.id, Number(dev[1]));
       return reply({ ok: true }, 200, rid);
+    }
+
+    // obrázky v poznámkách (aplikace): nahrání (tělo = soubor) a stažení; v dokumentu je pak adresa /poznamky/<id>/obrazek/<iid>
+    const img = /^\/notes\/(\d+)\/images(?:\/(\d+))?$/.exec(path);
+    if (img && method === "POST" && !img[2]) {
+      const noteId = Number(img[1]);
+      if (user.demo) return fail(403, "forbidden", "V demu se soubory nenahrávají.", rid);
+      if (!editableNote(user, noteId)) return fail(404, "not_found", "Poznámka neexistuje.", rid);
+      if (!rateLimit(`image:${user.id}`, 120, 3600)) return fail(429, "rate_limited", "Moc obrázků za krátkou dobu, zkus to později.", rid);
+      if (!req.body) return fail(400, "invalid_body", "Chybí soubor.", rid);
+      const len = Number(req.headers.get("content-length"));
+      try {
+        const saved = await saveImage({ userId: user.id, noteId, body: req.body, length: Number.isFinite(len) && len > 0 ? len : null });
+        return reply(saved, 201, rid);
+      } catch (e) {
+        if (e instanceof ImageError) return fail(e.status, "image_rejected", e.message, rid);
+        throw e;
+      }
+    }
+    if (img && method === "GET" && img[2]) {
+      const row = getImage(Number(img[2]));
+      if (!row || row.note_id !== Number(img[1]) || !readableNote(user, row.note_id)) return fail(404, "not_found", "Obrázek neexistuje.", rid);
+      let data: Buffer;
+      try {
+        data = fs.readFileSync(imagePath(row));
+      } catch {
+        return fail(404, "not_found", "Obrázek neexistuje.", rid);
+      }
+      return new Response(new Uint8Array(data), { headers: { "Content-Type": row.mime, "Content-Length": String(data.length), "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });
     }
 
     // nástroje

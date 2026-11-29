@@ -59,6 +59,11 @@ Provoz v Dockeru a další nastavení najdeš v [`classmate-server/README.md`](c
 
 Chyby a nápady hlas přes [Issues](https://github.com/Vit-Egg/classmate/issues), úpravy posílej jako pull request. Před odesláním spusť `npm run typecheck` a `npm run build` ve složce `classmate-server`.
 
+## Upozornění, podmínky a soukromí
+
+Classmate je open source pod licencí MIT, bez jakýchkoli záruk: **používáš ho na vlastní nebezpečí**. Je to neoficiální projekt,
+není od školy, Bakalářů ani Strava.cz. Podmínky používání a ochranu osobních údajů najdeš v [PODMINKY.md](PODMINKY.md).
+
 ## Autoři a licence
 
 Classmate původně vytvořil **Šimon Plojhar** ([plojharsim.cz](https://plojharsim.cz)). Děkujeme mu za poskytnutí kódu původního Classmate. Tuhle verzi upravuje a udržuje **vitegg** ([Vit-Egg](https://github.com/Vit-Egg)).

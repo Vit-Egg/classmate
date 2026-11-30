@@ -4,8 +4,10 @@
 # Spouští se z cronu, viz DEPLOY.md. Soubor compose lze změnit proměnnou COMPOSE_FILE, CLASSMATE_BUILD_LOCAL=1 vrátí sestavení na serveru.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.lan.yml}"
-IMAGE="ghcr.io/classmatecz/classmate"
+COMPOSE_FILE="${COMPOSE_FILE:-$( [ -f docker-compose.lan.yml ] && echo docker-compose.lan.yml || echo docker-compose.yml )}"
+IMAGE="${CLASSMATE_IMAGE:-ghcr.io/vit-egg/classmate}"
+# compose, který hotový obraz nepoužívá (např. plná verze ze selfhostingu), se sestavuje na serveru
+grep -q "$IMAGE" "$COMPOSE_FILE" || CLASSMATE_BUILD_LOCAL=1
 
 exec 9>/tmp/classmate-update.lock
 flock -n 9 || exit 0   # předchozí aktualizace ještě běží
@@ -33,6 +35,5 @@ fi
 echo "$SHA" > .deployed
 # staré obrazy: každá verze se stahuje pod vlastním tagem (SHA), bez úklidu by jich na disku přibývalo (stovky MB každý)
 docker images --format '{{.Repository}}:{{.Tag}}' "$IMAGE" | grep -vE ":(latest|$SHA)$" | xargs -r docker rmi >/dev/null 2>&1 || true
-docker image prune -f >/dev/null
-docker builder prune -af --filter until=24h >/dev/null 2>&1 || true
+# úklid jen obrazů Classmate výše; obrazy a build cache jiných projektů na serveru se nesahají (úklid hostitele patří správci serveru)
 echo "$(date -Is) Hotovo: ${SHA:0:7}"

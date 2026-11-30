@@ -4,6 +4,7 @@ import { authenticateDevice, type AppDevice } from "../app-devices";
 import { CORS } from "../oauth";
 import { userForToken } from "../oauth";
 import type { User } from "../session";
+import { mailConfigured } from "../mail";
 
 export const API_HEADERS = {
   ...CORS,
@@ -30,6 +31,9 @@ export function replyCached(req: Request, body: unknown, rid: string) {
   return new Response(text, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", ...API_HEADERS, ETag: etag, "X-Request-Id": rid } });
 }
 
+/** Účet, který musí nejdřív potvrdit e-mail (stejná podmínka jako ve webové aplikaci). Do té doby nemá přístup ani přes API a tokeny. */
+export const emailGated = (u: { email: string; email_gate: number; email_confirmed_for: string | null }) => !!u.email_gate && u.email_confirmed_for !== u.email && mailConfigured();
+
 export type Auth = { user: User; device: AppDevice | null; via: "device" | "oauth" };
 
 /** Token zařízení (z přihlášení přes API nebo z aplikace) nebo přístupový token OAuth. Cookie se tu záměrně nepřijímá (kvůli CSRF). */
@@ -38,10 +42,10 @@ export function authenticate(req: Request): Auth | null {
   if (!bearer) return null;
   if (bearer.startsWith("skat_")) {
     const user = userForToken(bearer);
-    return user ? { user, device: null, via: "oauth" } : null;
+    return user && !emailGated(user) ? { user, device: null, via: "oauth" } : null;
   }
   const a = authenticateDevice(req, 600);
-  return a ? { user: a.user, device: a.device, via: "device" } : null;
+  return a && !emailGated(a.user) ? { user: a.user, device: a.device, via: "device" } : null;
 }
 
 type Prop = { type?: string; items?: { type?: string }; anyOf?: Prop[] };

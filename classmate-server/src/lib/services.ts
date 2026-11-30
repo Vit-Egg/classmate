@@ -195,7 +195,7 @@ export function updateTest(user: User, id: number, input: { date: unknown; topic
   canManage(t!, user, "Test nebo zkoušení", `úprava (id ${id})`);
   const v = parse(z.object({ date: DATE, topic: z.string().trim().max(300).default("") }), { date: input.date, topic: input.topic ?? "" });
   assertTaughtOn(user, t!.subject_id, v.date, input.outsideLesson === true || input.outsideLesson === "on");
-  if (get("SELECT 1 FROM tests WHERE class_id = ? AND subject_id = ? AND date = ? AND group_id IS ? AND id != ?", t!.class_id, t!.subject_id, v.date, t!.group_id, id)) fail("V ten den už tenhle test nebo zkoušení je zadané.");
+  if (get("SELECT 1 FROM tests WHERE class_id = ? AND subject_id = ? AND date = ? AND group_id IS ? AND id != ? AND private = ? AND (private = 0 OR created_by = ?)", t!.class_id, t!.subject_id, v.date, t!.group_id, id, t!.private, t!.created_by)) fail("V ten den už tenhle test nebo zkoušení je zadané.");
   run("UPDATE tests SET date = ?, topic = ?, makeup = ?, oral = ?, updated_by = ?, updated_at = ? WHERE id = ?", v.date, v.topic, isFlag(input.makeup), oral, user.id, Date.now(), id);
   if (v.date !== t!.date && !t!.private) {
     const name = get<{ name: string }>("SELECT name FROM subjects WHERE id = ?", t!.subject_id)?.name ?? "Test";
@@ -565,6 +565,16 @@ function owner(user: User) {
   if (!user.is_owner) fail("Tohle smí jen vlastník serveru.");
 }
 
+/**
+ * Hierarchie účtů: správce s oprávněním ke členům smí zasahovat jen do běžných členů (a sám do sebe).
+ * Účet vlastníka a účty jiných správců smí měnit jen vlastník serveru, jinak by šlo převzít vyšší účet změnou hesla nebo vypnutím 2FA.
+ */
+function memberTarget(user: User, userId: number) {
+  if (user.is_owner || userId === user.id) return;
+  const t = get<{ role: string; is_owner: number }>("SELECT role, is_owner FROM users WHERE id = ?", userId);
+  if (t && (t.is_owner || t.role === "admin")) fail("Účet vlastníka nebo jiného správce smí měnit jen vlastník serveru.");
+}
+
 /** Starý sloupec s adresou školního systému se už nepoužívá. */
 function schoolUrl(_raw: unknown): string | null {
   return null;
@@ -690,6 +700,7 @@ const nameOf = (id: number) => get<{ name: string }>("SELECT name FROM users WHE
 
 export function adminSignOutUser(user: User, userId: number) {
   needs(user, "clenove");
+  memberTarget(user, userId);
   run("DELETE FROM sessions WHERE user_id = ?", userId);
   run("DELETE FROM oauth_tokens WHERE user_id = ?", userId);
   run("DELETE FROM app_devices WHERE user_id = ?", userId);
@@ -698,6 +709,7 @@ export function adminSignOutUser(user: User, userId: number) {
 
 export function adminResetTotp(user: User, userId: number) {
   needs(user, "clenove");
+  memberTarget(user, userId);
   run("UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL, totp_pending_enc = NULL WHERE id = ?", userId);
   run("DELETE FROM recovery_codes WHERE user_id = ?", userId);
   audit(user, "user_totp_reset", { targetUser: { id: userId, name: nameOf(userId) } });
@@ -712,6 +724,7 @@ export function adminClearSocials(user: User, userId: number) {
 
 export function adminSetPassword(user: User, userId: number, password: unknown) {
   needs(user, "clenove");
+  memberTarget(user, userId);
   const pw = parse(z.string().max(200, "Heslo je moc dlouhé."), password);
   const weak = passwordProblem(pw);
   if (weak) fail(weak);

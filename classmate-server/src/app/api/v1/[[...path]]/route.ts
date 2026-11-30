@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { z } from "zod";
 import { audit } from "@/lib/audit";
 import { listDevices, registerDevice, revokeDevice, revokeUserDevice } from "@/lib/app-devices";
-import { API_HEADERS, authenticate, coerce, coercePath, fail, reply, replyCached, requestId } from "@/lib/api/http";
+import { API_HEADERS, authenticate, coerce, emailGated, coercePath, fail, reply, replyCached, requestId } from "@/lib/api/http";
 import { openApi } from "@/lib/api/openapi";
 import { matchRoute } from "@/lib/api/routes";
 import { BodyTooLarge, readJson, readText } from "@/lib/body";
@@ -41,13 +41,14 @@ async function login(req: Request, rid: string) {
   const { email, password, device } = p.data;
   // stejné limity jako u webového přihlášení: štědré podle IP (škola sdílí jednu adresu), přísné podle e-mailu
   if (!rateLimit(`login:ip:${await clientIp()}`, 600, 900) || !rateLimit(`login:email:${email}`, 8, 900)) return fail(429, "rate_limited", "Příliš mnoho pokusů. Zkus to za chvíli.", rid, { "Retry-After": "900" });
-  const row = get<{ id: number; name: string; password_hash: string; totp_enabled: number; demo: number }>("SELECT id, name, password_hash, totp_enabled, demo FROM users WHERE email = ?", email);
+  const row = get<{ id: number; name: string; email: string; password_hash: string; totp_enabled: number; demo: number; email_gate: number; email_confirmed_for: string | null }>("SELECT id, name, email, password_hash, totp_enabled, demo, email_gate, email_confirmed_for FROM users WHERE email = ?", email);
   const valid = await verifyPasswordAsync(password, row?.password_hash ?? (dummyHash ??= hashPassword("dummy")));
   if (!row || !valid) {
     audit(null, "login_failed", row ? { targetUser: { id: row.id, name: row.name }, detail: "API" } : { detail: "neznámý e-mail (API)" });
     return fail(401, "bad_credentials", "Nesprávný e-mail nebo heslo.", rid);
   }
   if (row.demo) return fail(403, "demo", "Demo účet přes API nejde.", rid);
+  if (emailGated(row)) return fail(403, "email_unconfirmed", "Nejdřív potvrď e-mail odkazem, který ti přišel, a pak se přihlas znovu.", rid);
   if (row.totp_enabled) {
     const token = randomToken(24);
     run("DELETE FROM login_challenges WHERE expires_at < ?", Date.now());
@@ -77,9 +78,25 @@ async function twoFactor(req: Request, rid: string) {
   return reply(issueToken(row.user_id, p.data.device), 200, rid);
 }
 
-async function callTool(req: Request, user: User, name: string, args: Record<string, unknown>, rid: string, method: string) {
+/** Nástroje, které zakládají položku a umí se stabilním klientským ID (`client_id`) bezpečně opakovat: tabulka, ve které záznam leží. */
+const IDEMPOTENT_CREATE: Record<string, string> = { create_task: "tasks", create_test: "tests", create_note: "notes", create_calendar_event: "custom_events" };
+const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+async function callTool(req: Request, user: User, name: string, rawArgs: Record<string, unknown>, rid: string, method: string) {
   const tool = toolByName.get(name);
   if (!tool) return fail(404, "unknown_tool", `Neznámý nástroj: ${name}`, rid);
+  const { client_id: clientIdRaw, ...args } = rawArgs;
+  const clientId = typeof clientIdRaw === "string" && CLIENT_ID.test(clientIdRaw) && IDEMPOTENT_CREATE[name] && method === "POST" ? clientIdRaw : null;
+  if (clientId) {
+    // už jsme tuhle položku založili (třeba před přerušením spojení): vrátí se existující, nic nevznikne podruhé
+    const prev = get<{ remote_id: number }>("SELECT remote_id FROM api_client_ids WHERE user_id = ? AND tool = ? AND client_id = ?", user.id, name, clientId);
+    if (prev) {
+      const table = IDEMPOTENT_CREATE[name];
+      const row = name === "create_note" ? get<{ rev: number; board_rev: number }>("SELECT rev, board_rev FROM notes WHERE id = ? AND user_id = ?", prev.remote_id, user.id) : get(`SELECT 1 FROM ${table} WHERE id = ?`, prev.remote_id);
+      if (row) return reply({ created: false, id: prev.remote_id, duplicate: true, ...(name === "create_note" ? { rev: (row as { rev: number }).rev, boardRev: (row as { board_rev: number }).board_rev } : {}) }, 200, rid);
+      run("DELETE FROM api_client_ids WHERE user_id = ? AND tool = ? AND client_id = ?", user.id, name, clientId); // záznam mezitím zmizel
+    }
+  }
   if (tool.admin && user.role !== "admin") return fail(403, "admin_only", "Tohle smí jen správce.", rid);
   const parsed = tool.schema.safeParse(args);
   if (!parsed.success) return fail(400, "invalid_arguments", "Neplatné argumenty: " + parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "), rid);
@@ -91,6 +108,10 @@ async function callTool(req: Request, user: User, name: string, args: Record<str
       return fail(409, "unavailable", msg, rid);
     }
     const out = data === undefined ? { ok: true } : data;
+    if (clientId && out && typeof out === "object" && Number.isInteger((out as { id?: unknown }).id)) {
+      run("INSERT OR IGNORE INTO api_client_ids (user_id, tool, client_id, remote_id, created_at) VALUES (?, ?, ?, ?, ?)", user.id, name, clientId, (out as { id: number }).id, Date.now());
+      run("DELETE FROM api_client_ids WHERE created_at < ?", Date.now() - 90 * 86_400_000); // staré vazby se uklízejí
+    }
     return method === "GET" ? replyCached(req, out, rid) : reply(out, 200, rid);
   } catch (e) {
     if (e instanceof ConflictError) return fail(409, "conflict", e.message, rid);

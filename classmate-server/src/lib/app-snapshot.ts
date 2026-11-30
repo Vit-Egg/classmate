@@ -1,5 +1,5 @@
 /**
- * Obraz dne pro mobilní aplikaci (widget a trvalá notifikace), verze 1; popis ve classmate-app/contract/snapshot.md.
+ * Obraz dne pro mobilní aplikaci (widget a trvalá notifikace), verze 1.
  * Texty i pravidla (samostudium, zrušené hodiny, přestávky) vznikají tady ze stejných funkcí jako na webu (`dayState`),
  * aplikace je jen vykreslí a pustí odpočet. Úsek dne ("segment") se vybírá podle času, takže aplikace funguje i offline.
  */

@@ -1,8 +1,9 @@
 /* Service worker Classmate: offline režim (naposledy otevřené stránky), rychlé načítání statických souborů a Web Push.
    Při změně tohoto souboru zvyš V, staré cache se pak samy smažou. */
-const V = "v5";
+const V = "v6";
 const STATIC = `classmate-static-${V}`;
 const PAGES = `classmate-pages-${V}`;
+const META = "classmate-meta";
 const OFFLINE = "/offline.html";
 const MAX_PAGES = 120;
 const MAX_STATIC = 400;
@@ -25,13 +26,29 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
-      for (const k of await caches.keys()) if (k !== STATIC && k !== PAGES) await caches.delete(k);
+      for (const k of await caches.keys()) if (k !== STATIC && k !== PAGES && k !== META) await caches.delete(k);
       // Navigation preload se nepoužívá: při výpadku sítě by jeho neúspěšný požadavek v Android WebView vyvolal chybu načtení, i když stránku service worker úspěšně vrátí z uložených.
       if (self.registration.navigationPreload) await self.registration.navigationPreload.disable().catch(() => {});
       await self.clients.claim();
     })(),
   );
 });
+
+// Uložené stránky patří vždy jednomu přihlášenému účtu. Při změně účtu nebo odhlášení se cache vymaže a "epoch" se zvýší,
+// takže zápisy z dříve zahájených požadavků (pomalá síť) se zahodí a cizí data se nikdy nevrátí dalšímu uživateli.
+let epoch = 0;
+async function resetPages(owner) {
+  epoch++;
+  await caches.delete(PAGES);
+  const meta = await caches.open(META);
+  await meta.put("/owner", new Response(owner));
+}
+async function setOwner(owner) {
+  const meta = await caches.open(META);
+  const cur = await meta.match("/owner");
+  if (cur && (await cur.text()) === owner) return;
+  await resetPages(owner);
+}
 
 async function trim(name, max) {
   const cache = await caches.open(name);
@@ -70,6 +87,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       (async () => {
         const key = url.pathname + url.search;
+        const at = epoch;
         const cached = async () => {
           const cache = await caches.open(PAGES);
           return (await cache.match(key)) || (await cache.match(url.pathname));
@@ -80,7 +98,7 @@ self.addEventListener("fetch", (event) => {
           // jen skutečně načtená stránka (ne přesměrování na přihlášení ani chyba)
           if (res.ok && !res.redirected && (res.headers.get("content-type") || "").includes("text/html") && APP_PAGE.test(url.pathname)) {
             const copy = res.clone();
-            const saving = storePage(key, copy).catch(() => {});
+            const saving = storePage(key, copy, at).catch(() => {});
             try {
               event.waitUntil(saving); // po předání odpovědi už to nemusí jít, ukládání pak doběhne samo
             } catch {}
@@ -107,9 +125,10 @@ self.addEventListener("fetch", (event) => {
 });
 
 /** Uloží stránku a soubory, které potřebuje k oživení (JS a CSS), ať se offline nejen zobrazí, ale i funguje. */
-async function storePage(key, res) {
+async function storePage(key, res, at = epoch) {
   const html = await res.clone().text();
   const cache = await caches.open(PAGES);
+  if (at !== epoch) return; // mezitím se změnil účet nebo proběhlo odhlášení
   await cache.put(key, res);
   await trim(PAGES, MAX_PAGES);
   // JS a CSS, které stránka potřebuje (v HTML i v datech pro klientské přechody); názvy mohou obsahovat závorky, např. app/(app)/ukoly
@@ -131,13 +150,15 @@ async function storePage(key, res) {
 /** Stáhne stránky dopředu (aby byly k dispozici offline, i když je uživatel ještě neotevřel). Vrací počet uložených. */
 async function precache(urls) {
   let saved = 0;
+  const at = epoch;
   for (const u of urls) {
     try {
       const url = new URL(u, self.location.origin);
       if (url.origin !== self.location.origin || !APP_PAGE.test(url.pathname) || FILES.test(url.pathname)) continue;
       const res = await fetch(url.pathname + url.search, { credentials: "same-origin", headers: { Accept: "text/html" } });
       if (res.ok && !res.redirected && (res.headers.get("content-type") || "").includes("text/html")) {
-        await storePage(url.pathname + url.search, res);
+        await storePage(url.pathname + url.search, res, at);
+        if (at !== epoch) break;
         saved++;
       }
     } catch {
@@ -150,7 +171,9 @@ async function precache(urls) {
 self.addEventListener("message", (event) => {
   const t = event.data && event.data.type;
   // po odhlášení se uložené stránky smažou, aby na sdíleném zařízení nezůstaly cizí data
-  if (t === "CLEAR_PAGES") event.waitUntil(caches.delete(PAGES));
+  if (t === "CLEAR_PAGES") event.waitUntil(resetPages(""));
+  // přihlášený účet (anonymní otisk): při změně se stránky předchozího účtu smažou
+  if (t === "OWNER" && typeof event.data.id === "string" && event.data.id) event.waitUntil(setOwner(event.data.id.slice(0, 64)));
   if (t === "SKIP_WAITING") self.skipWaiting();
   if (t === "PRECACHE" && Array.isArray(event.data.urls)) {
     event.waitUntil(

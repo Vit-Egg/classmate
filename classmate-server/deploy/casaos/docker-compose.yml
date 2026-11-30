@@ -29,8 +29,9 @@ services:
     environment:
       # ZMĚŇ: veřejná adresa (odkazy v pozvánkách a e-mailech), např. https://classmate.cz
       PUBLIC_URL: "https://classmate.cz"
-      # ZMĚŇ: min. 32 náhodných znaků (openssl rand -base64 48). Zálohuj ji zvlášť, bez ní nejdou rozšifrovat uložené klíče.
-      APP_SECRET: "ZMEN_ME_na_dlouhy_nahodny_retezec_aspon_32_znaku"
+      # Nech prázdné: aplikace si při prvním spuštění vytvoří vlastní náhodný klíč ve složce data (soubor .secret, zálohuj ho).
+      # Chceš-li vlastní, vlož min. 32 náhodných znaků (openssl rand -base64 48). Veřejnou ukázkovou hodnotu nepoužívej.
+      APP_SECRET: ""
       # ZMĚŇ: instalační kód pro průvodce prvním spuštěním (/zprovozneni); po založení správce už není potřeba
       SETUP_TOKEN: "ZMEN_ME"
       # ZMĚŇ: kdo je správce osobních údajů (ukazuje se v zásadách ochrany údajů) a kam mu psát

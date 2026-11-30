@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { BodyTooLarge, readBytes } from "@/lib/body";
 import { MAX_STREAMS_PER_USER, MAX_UPDATE, applyClientUpdate, connect, disconnect, fromB64, streamsOf, type Conn } from "@/lib/collab";
 import { editableNote, readableNote } from "@/lib/services";
 import { getCurrentUser } from "@/lib/session";
@@ -85,8 +86,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const kind = url.searchParams.get("k") === "awareness" ? "awareness" : "update";
   const len = Number(req.headers.get("content-length"));
   if (Number.isFinite(len) && len > MAX_UPDATE) return json({ error: "Změna je moc velká." }, 413);
-  const bytes = new Uint8Array(await req.arrayBuffer());
-  if (bytes.length > MAX_UPDATE) return json({ error: "Změna je moc velká." }, 413);
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await readBytes(req, MAX_UPDATE)); // čte se s pevnou hranicí, větší tělo se přeruší
+  } catch (e) {
+    if (e instanceof BodyTooLarge) return json({ error: "Změna je moc velká." }, 413);
+    throw e;
+  }
   try {
     if (!applyClientUpdate(noteId, conn, kind, bytes)) return json({ error: "Spojení neexistuje." }, 410);
   } catch {

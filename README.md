@@ -20,7 +20,6 @@ Classmate je **open source pod licencí MIT**: můžeš ho používat, upravovat
 | Složka | Obsah |
 |---|---|
 | [`classmate-server/`](classmate-server/) | Webová aplikace: Next.js 15, TypeScript, SQLite, Docker |
-| [`classmate-app/`](classmate-app/) | Android aplikace: tenký nativní obal kolem webu, přidává oznámení, trvalou notifikaci a widgety |
 
 ## Rychlý start
 

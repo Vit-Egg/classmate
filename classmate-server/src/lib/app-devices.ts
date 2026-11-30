@@ -14,11 +14,16 @@ export type AppDevice = { id: number; user_id: number; platform: string; name: s
 
 export function registerDevice(userId: number, d: { platform: "android" | "ios" | "web" | "other"; name: string; fcmToken?: string | null; appVersion?: string | null }) {
   const token = randomToken(32);
-  // stejné zařízení (stejný FCM token) se nepáruje dvakrát, jinak by mu chodila upozornění víckrát
-  if (d.fcmToken) run("DELETE FROM app_devices WHERE fcm_token = ?", d.fcmToken);
+  // stejné zařízení (stejný FCM token) se u téhož účtu nepáruje dvakrát, jinak by mu chodila upozornění víckrát;
+  // záznam jiného účtu se nikdy nemaže (to se děje odpojením zařízení), takový token se novému účtu nepřiřadí
+  let fcm = d.fcmToken ?? null;
+  if (fcm) {
+    run("DELETE FROM app_devices WHERE fcm_token = ? AND user_id = ?", fcm, userId);
+    if (get("SELECT 1 FROM app_devices WHERE fcm_token = ?", fcm)) fcm = null;
+  }
   run(
     "INSERT INTO app_devices (user_id, token_hash, platform, name, fcm_token, app_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    userId, sha256(token), d.platform, d.name.slice(0, 80), d.fcmToken ?? null, d.appVersion?.slice(0, 40) ?? null, Date.now(),
+    userId, sha256(token), d.platform, d.name.slice(0, 80), fcm, d.appVersion?.slice(0, 40) ?? null, Date.now(),
   );
   const mine = all<{ id: number }>("SELECT id FROM app_devices WHERE user_id = ? ORDER BY created_at DESC, id DESC", userId);
   for (const old of mine.slice(MAX_DEVICES)) run("DELETE FROM app_devices WHERE id = ?", old.id);
@@ -41,8 +46,13 @@ export function authenticateDevice(req: Request, perMinute = 60): { device: AppD
 }
 
 export function updateDevice(deviceId: number, d: { fcmToken?: string | null; appVersion?: string | null }) {
-  if (d.fcmToken) run("DELETE FROM app_devices WHERE fcm_token = ? AND id != ?", d.fcmToken, deviceId);
-  run("UPDATE app_devices SET fcm_token = COALESCE(?, fcm_token), app_version = COALESCE(?, app_version) WHERE id = ?", d.fcmToken ?? null, d.appVersion?.slice(0, 40) ?? null, deviceId);
+  let fcm = d.fcmToken ?? null;
+  if (fcm) {
+    const me = get<{ user_id: number }>("SELECT user_id FROM app_devices WHERE id = ?", deviceId);
+    if (me) run("DELETE FROM app_devices WHERE fcm_token = ? AND id != ? AND user_id = ?", fcm, deviceId, me.user_id); // jen vlastní duplicity
+    if (get("SELECT 1 FROM app_devices WHERE fcm_token = ? AND id != ?", fcm, deviceId)) fcm = null; // token drží jiný účet
+  }
+  run("UPDATE app_devices SET fcm_token = COALESCE(?, fcm_token), app_version = COALESCE(?, app_version) WHERE id = ?", fcm, d.appVersion?.slice(0, 40) ?? null, deviceId);
 }
 
 export const revokeDevice = (deviceId: number) => run("DELETE FROM app_devices WHERE id = ?", deviceId);

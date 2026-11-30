@@ -13,11 +13,11 @@
  * - událost v čase, kdy podle rozvrhu hodina není → hodina navíc.
  * Hodina, ke které v kalendáři žádná událost není, zůstává beze změny (kalendář nemusí obsahovat celý rozvrh).
  */
-import { lookup } from "node:dns/promises";
 import { all, get, run } from "./db";
 import { decrypt, encrypt } from "./crypto";
 import { addDays, mondayOf, pragueNow, TZ } from "./dates";
 import { internalHost } from "./net";
+import { pinnedGet, UnsafeTargetError } from "./safe-fetch";
 import { fold } from "./text";
 import type { Lesson, Timetable } from "./types";
 
@@ -79,41 +79,29 @@ function normalizeUrl(raw: string) {
 
 /* ---------- stažení ---------- */
 
-/** Stáhne kalendář. Hlídá vnitřní adresy i po přesměrování a po přeložení jména (ochrana proti SSRF), velikost a čas. */
+/** Stáhne kalendář. Hlídá vnitřní adresy po přeložení jména i po každém přesměrování (připnuté spojení, ochrana proti SSRF), velikost a čas. */
 async function download(url: string): Promise<string> {
-  let current = url;
-  for (let hop = 0; hop < 4; hop++) {
-    const u = new URL(current);
-    if (u.protocol !== "https:" || internalHost(u.hostname)) throw new CalendarError("Kalendář přesměrovává na nepovolenou adresu.");
-    const addrs = await lookup(u.hostname, { all: true }).catch(() => []);
-    if (!addrs.length) throw new CalendarError("Server kalendáře se nepodařilo najít.");
-    if (addrs.some((a) => internalHost(a.address))) throw new CalendarError("Adresa musí mířit na veřejný server.");
-    const res = await fetch(current, { redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { Accept: "text/calendar, */*;q=0.5", "User-Agent": "Classmate/1.0 (osobni kalendar)" }, cache: "no-store" });
-    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
-      current = new URL(res.headers.get("location")!, current).toString();
-      continue;
+  let res: Response;
+  try {
+    res = await pinnedGet(url, {
+      timeoutMs: 15_000,
+      maxBytes: MAX_BYTES,
+      maxRedirects: 3,
+      headers: { Accept: "text/calendar, */*;q=0.5", "User-Agent": "Classmate/1.0 (osobni kalendar)" },
+    });
+  } catch (e) {
+    if (e instanceof UnsafeTargetError) {
+      if (/velk/.test(e.message)) throw new CalendarError("Kalendář je moc velký.");
+      if (/Příliš mnoho/.test(e.message)) throw new CalendarError("Kalendář přesměrovává příliš mnohokrát.");
+      if (/nepodařilo najít/.test(e.message)) throw new CalendarError("Server kalendáře se nepodařilo najít.");
+      throw new CalendarError(/Přesměrování/.test(e.message) ? "Kalendář přesměrovává na nepovolenou adresu." : e.message);
     }
-    if (res.status === 401 || res.status === 403 || res.status === 404) throw new CalendarError(`Kalendář na téhle adrese není přístupný (chyba ${res.status}). Zkontroluj, že je to tajná adresa ve formátu iCal.`);
-    if (!res.ok) throw new CalendarError(`Server kalendáře odpověděl chybou ${res.status}.`);
-    const len = Number(res.headers.get("content-length") ?? 0);
-    if (len > MAX_BYTES) throw new CalendarError("Kalendář je moc velký.");
-    const reader = res.body?.getReader();
-    if (!reader) return "";
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_BYTES) {
-        void reader.cancel();
-        throw new CalendarError("Kalendář je moc velký.");
-      }
-      chunks.push(value);
-    }
-    return new TextDecoder("utf-8").decode(Buffer.concat(chunks));
+    throw e;
   }
-  throw new CalendarError("Kalendář přesměrovává příliš mnohokrát.");
+  if (res.status >= 300 && res.status < 400) throw new CalendarError("Kalendář přesměrovává na nepovolenou adresu.");
+  if (res.status === 401 || res.status === 403 || res.status === 404) throw new CalendarError(`Kalendář na téhle adrese není přístupný (chyba ${res.status}). Zkontroluj, že je to tajná adresa ve formátu iCal.`);
+  if (!res.ok) throw new CalendarError(`Server kalendáře odpověděl chybou ${res.status}.`);
+  return new TextDecoder("utf-8").decode(await res.arrayBuffer());
 }
 
 async function fetchEvents(url: string): Promise<CalEvent[]> {
@@ -164,30 +152,57 @@ function toPrague(value: string, tzid: string | undefined): { date: string; time
   return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
 }
 
+type Prop = { value: string; params: Record<string, string> };
+type RawEvent = Record<string, Prop> & { _ex?: never };
+type Raw = { p: Record<string, Prop>; ex: Prop[]; rdate: Prop[] };
+
+const DOW = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+const dayNum = (date: string) => Math.floor(Date.parse(date + "T00:00:00Z") / 86_400_000);
+const isoOf = (n: number) => new Date(n * 86_400_000).toISOString().slice(0, 10);
+
+/** Opakování (RRULE: denně a týdně s INTERVAL, BYDAY, COUNT, UNTIL) rozbalená do daného okna dnů. Ostatní pravidla se berou jako jediný výskyt. */
+function expand(startDate: string, rrule: string, window: { from: string; to: string }): string[] {
+  const r: Record<string, string> = {};
+  for (const part of rrule.split(";")) {
+    const [k, v] = part.split("=");
+    if (k && v) r[k.toUpperCase()] = v;
+  }
+  const freq = r.FREQ?.toUpperCase();
+  if (freq !== "DAILY" && freq !== "WEEKLY") return [startDate];
+  const interval = Math.max(1, Math.min(52, Number(r.INTERVAL) || 1));
+  const count = r.COUNT ? Math.max(1, Number(r.COUNT) || 1) : Infinity;
+  const until = r.UNTIL ? toPrague(r.UNTIL.replace(/Z$/, "Z"), undefined)?.date ?? null : null;
+  const byday = (r.BYDAY ?? "").split(",").map((x) => DOW.indexOf(x.replace(/^[+-]?\d+/, "").toUpperCase())).filter((x) => x >= 0);
+  const start = dayNum(startDate);
+  const startDow = new Date(start * 86_400_000).getUTCDay();
+  const days = byday.length ? byday : [startDow];
+  const out: string[] = [];
+  let produced = 0;
+  const last = Math.min(dayNum(window.to), until ? dayNum(until) : Infinity);
+  for (let d = start; d <= last && produced < count && d - start < 800; d++) {
+    const dow = new Date(d * 86_400_000).getUTCDay();
+    let hit: boolean;
+    if (freq === "DAILY") hit = (d - start) % interval === 0;
+    else {
+      // týdny se počítají od pondělí týdne, ve kterém opakování začíná
+      const weekStart = (n: number) => n - ((new Date(n * 86_400_000).getUTCDay() + 6) % 7);
+      hit = days.includes(dow) && Math.round((weekStart(d) - weekStart(start)) / 7) % interval === 0;
+    }
+    if (!hit) continue;
+    produced++;
+    if (isoOf(d) >= window.from) out.push(isoOf(d));
+  }
+  return out.length || produced ? out : [startDate];
+}
+
 export function parseIcs(text: string): CalEvent[] {
   const lines = text.replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "").split(/\r?\n/);
-  const out: CalEvent[] = [];
-  let cur: Record<string, { value: string; params: Record<string, string> }> | null = null;
+  const raws: Raw[] = [];
+  let cur: Raw | null = null;
   for (const line of lines) {
-    if (/^BEGIN:VEVENT$/i.test(line)) cur = {};
+    if (/^BEGIN:VEVENT$/i.test(line)) cur = { p: {}, ex: [], rdate: [] };
     else if (/^END:VEVENT$/i.test(line)) {
-      if (cur?.DTSTART) {
-        const start = toPrague(cur.DTSTART.value, cur.DTSTART.params.TZID);
-        const end = cur.DTEND ? toPrague(cur.DTEND.value, cur.DTEND.params.TZID) : null;
-        if (start) {
-          const summary = unescape(cur.SUMMARY?.value ?? "");
-          const description = unescape(cur.DESCRIPTION?.value ?? "").slice(0, 500);
-          out.push({
-            date: start.date,
-            start: start.time,
-            end: end && end.date === start.date ? end.time : null,
-            summary: summary.slice(0, 200),
-            description,
-            location: unescape(cur.LOCATION?.value ?? "").slice(0, 100),
-            cancelled: /^CANCELLED$/i.test(cur.STATUS?.value ?? ""),
-          });
-        }
-      }
+      if (cur) raws.push(cur);
       cur = null;
     } else if (cur) {
       const i = line.indexOf(":");
@@ -198,7 +213,60 @@ export function parseIcs(text: string): CalEvent[] {
         const [k, v] = x.split("=");
         if (k && v) p[k.toUpperCase()] = v.replace(/^"|"$/g, "");
       }
-      cur[name.toUpperCase()] = { value: line.slice(i + 1), params: p };
+      const prop = { value: line.slice(i + 1), params: p };
+      const key = name.toUpperCase();
+      if (key === "EXDATE") cur.ex.push(prop);
+      else if (key === "RDATE") cur.rdate.push(prop);
+      else cur.p[key] = prop;
+    }
+    if (raws.length > 5000) break;
+  }
+
+  const today = pragueNow().date;
+  const window = { from: addDays(today, -WINDOW_PAST), to: addDays(today, WINDOW_FUTURE) };
+  const stampKey = (v: { date: string; time: string | null } | null) => (v ? `${v.date} ${v.time ?? ""}` : "");
+  const listOf = (props: Prop[]) => props.flatMap((x) => x.value.split(",").map((v) => stampKey(toPrague(v.trim(), x.params.TZID))));
+  // výjimky z opakování: upravený nebo zrušený jediný výskyt (RECURRENCE-ID) nahradí vygenerovaný termín
+  const overridden = new Set<string>();
+  for (const e of raws) {
+    const rid = e.p["RECURRENCE-ID"];
+    if (rid && e.p.UID) overridden.add(`${e.p.UID.value}|${stampKey(toPrague(rid.value, rid.params.TZID))}`);
+  }
+
+  const out: CalEvent[] = [];
+  const push = (c: Record<string, Prop>, date: string, start: string | null, end: string | null) => {
+    out.push({
+      date,
+      start,
+      end,
+      summary: unescape(c.SUMMARY?.value ?? "").slice(0, 200),
+      description: unescape(c.DESCRIPTION?.value ?? "").slice(0, 500),
+      location: unescape(c.LOCATION?.value ?? "").slice(0, 100),
+      cancelled: /^CANCELLED$/i.test(c.STATUS?.value ?? ""),
+    });
+  };
+  for (const e of raws) {
+    const c = e.p;
+    if (!c.DTSTART) continue;
+    const start = toPrague(c.DTSTART.value, c.DTSTART.params.TZID);
+    const end = c.DTEND ? toPrague(c.DTEND.value, c.DTEND.params.TZID) : null;
+    if (!start) continue;
+    const sameDayEnd = () => (end && end.date === start.date ? end.time : null);
+    if (!c.RRULE && !e.rdate.length) {
+      push(c, start.date, start.time, end && end.date === start.date ? end.time : null);
+      continue;
+    }
+    const excluded = new Set(listOf(e.ex));
+    const dates = new Set<string>(c.RRULE ? expand(start.date, c.RRULE.value, window) : [start.date]);
+    for (const x of e.rdate) for (const v of x.value.split(",")) {
+      const t = toPrague(v.trim(), x.params.TZID);
+      if (t) dates.add(t.date);
+    }
+    for (const date of [...dates].sort()) {
+      const key = `${date} ${start.time ?? ""}`;
+      if (excluded.has(key) || (start.time === null && [...excluded].some((k) => k.startsWith(date + " ")))) continue;
+      if (c.UID && overridden.has(`${c.UID.value}|${key}`)) continue;
+      push(c, date, start.time, sameDayEnd());
     }
     if (out.length > 5000) break;
   }

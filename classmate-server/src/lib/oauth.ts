@@ -59,7 +59,10 @@ export function registerClient(body: Record<string, unknown>): Client | string {
   const name = (typeof body.client_name === "string" && body.client_name.trim() ? body.client_name.trim() : "Neznámá aplikace").slice(0, 80);
   run("DELETE FROM oauth_clients WHERE created_at < ? AND id NOT IN (SELECT client_id FROM oauth_tokens)", Date.now() - 7 * 86_400_000);
   // dynamická registrace je bez přihlášení, takže počet nepoužívaných klientů je shora omezený (jinak by šla zahltit databáze)
-  if ((get<{ n: number }>("SELECT COUNT(*) AS n FROM oauth_clients")?.n ?? 0) >= 2000) return "Server má teď zaregistrovaných příliš mnoho aplikací, zkus to později.";
+  const count = () => get<{ n: number }>("SELECT COUNT(*) AS n FROM oauth_clients")?.n ?? 0;
+  // při zaplnění kapacity se nepoužité registrace (bez jediného tokenu) uvolní už po hodině, takže jejich záplava nevytlačí legitimní aplikace
+  if (count() >= 1500) run("DELETE FROM oauth_clients WHERE created_at < ? AND id NOT IN (SELECT client_id FROM oauth_tokens)", Date.now() - 3_600_000);
+  if (count() >= 2000) return "Server má teď zaregistrovaných příliš mnoho aplikací, zkus to později.";
   const id = "skc_" + randomToken(18);
   run("INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)", id, name, JSON.stringify(uris), Date.now());
   return { id, name, redirect_uris: uris };

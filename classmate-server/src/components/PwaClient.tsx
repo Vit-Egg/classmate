@@ -53,6 +53,14 @@ export function PwaClient() {
   return null;
 }
 
+/** Sdělí service workeru, čí účet je přihlášený. Při změně účtu se stránky uložené pro offline režim předchozího účtu smažou. */
+export function OfflineOwner({ id }: { id: string }) {
+  useEffect(() => {
+    void navigator.serviceWorker?.ready.then((reg) => reg.active?.postMessage({ type: "OWNER", id })).catch(() => {});
+  }, [id]);
+  return null;
+}
+
 /** Po odhlášení smaže stránky uložené pro offline režim. */
 export function ClearOfflinePages() {
   useEffect(() => {

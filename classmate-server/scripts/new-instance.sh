@@ -17,6 +17,7 @@ if [ -z "$PORT" ]; then
   PORT=3100
   while grep -qs "^HOST_PORT=$PORT$" "$BASE"/*/.env 2>/dev/null || (command -v ss >/dev/null && ss -ltn 2>/dev/null | grep -q ":$PORT "); do PORT=$((PORT + 1)); done
 fi
+[ -f "$ROOT/docker-compose.instance.yml" ] && [ -f "$ROOT/.env.instance.example" ] || { echo "Chybí šablony docker-compose.instance.yml a .env.instance.example (v tomhle repozitáři nejsou). Další instanci založ ručně podle DEPLOY.md." >&2; exit 1; }
 mkdir -p "$DIR"
 cp "$ROOT/docker-compose.instance.yml" "$DIR/docker-compose.yml"
 cp "$ROOT/.env.instance.example" "$DIR/.env"

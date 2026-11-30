@@ -1281,4 +1281,18 @@ CREATE TABLE IF NOT EXISTS user_plugins (
 );
 `,
   },
+  {
+    id: 82,
+    sql: `
+-- Klientská ID vytváření přes API: opakované založení téže položky (po přerušené synchronizaci aplikace) vrátí existující záznam místo duplikátu.
+CREATE TABLE IF NOT EXISTS api_client_ids (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  tool TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  remote_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, tool, client_id)
+);
+`,
+  },
 ];

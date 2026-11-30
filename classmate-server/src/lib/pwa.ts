@@ -43,5 +43,12 @@ export async function ensurePushSubscription(reg: ServiceWorkerRegistration) {
     const { key } = (await (await fetch("/api/push/key", { cache: "no-store" })).json()) as { key: string };
     sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toKey(key) });
   }
-  await fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
+  const send = (s: PushSubscription) => fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(s.toJSON()) });
+  const res = await send(sub);
+  if (res.status === 409) {
+    // odběr tohoto prohlížeče patří dřívějšímu účtu: zruší se a založí se nový pro právě přihlášený účet
+    await sub.unsubscribe().catch(() => {});
+    const { key } = (await (await fetch("/api/push/key", { cache: "no-store" })).json()) as { key: string };
+    await send(await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toKey(key) }));
+  }
 }

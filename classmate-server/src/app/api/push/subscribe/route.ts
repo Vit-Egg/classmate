@@ -1,6 +1,6 @@
 import { readJson } from "@/lib/body";
 import { z } from "zod";
-import { all, run } from "@/lib/db";
+import { all, get, run } from "@/lib/db";
 import { allowedEndpoint } from "@/lib/push";
 import { getCurrentUser } from "@/lib/session";
 
@@ -16,9 +16,11 @@ export async function POST(req: Request) {
   const p = sub.safeParse(await readJson(req, 8 * 1024));
   if (!p.success || !allowedEndpoint(p.data.endpoint)) return Response.json({ error: "Neplatný odběr." }, { status: 400 });
   const ua = req.headers.get("user-agent")?.slice(0, 200) ?? null;
-  // stejný endpoint patří vždy jedinému uživateli (po přihlášení jiného účtu na stejném zařízení se přepíše)
+  // stejný endpoint patří vždy jedinému uživateli; cizí odběr se nepřepisuje (klient si pak vyžádá nový odběr)
+  const owner = get<{ user_id: number }>("SELECT user_id FROM push_subscriptions WHERE endpoint = ?", p.data.endpoint);
+  if (owner && owner.user_id !== user.id) return Response.json({ error: "Odběr patří jinému účtu." }, { status: 409 });
   run(
-    "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent",
+    "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent WHERE push_subscriptions.user_id = excluded.user_id",
     user.id, p.data.endpoint, p.data.keys.p256dh, p.data.keys.auth, ua, Date.now(),
   );
   const mine = all<{ id: number }>("SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY created_at DESC", user.id);

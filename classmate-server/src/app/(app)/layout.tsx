@@ -15,6 +15,8 @@ import { RecorderBar } from "@/components/RecorderBar";
 import { RecordPrompt } from "@/components/RecordPrompt";
 import { Sidebar } from "@/components/Sidebar";
 import { PluginsBoot } from "@/components/PluginsBoot";
+import { OfflineOwner } from "@/components/PwaClient";
+import { hmac } from "@/lib/crypto";
 import { getPluginState } from "@/lib/plugins-store";
 import { pluginPages } from "@/lib/plugins-core";
 import { subjectHues } from "@/lib/content";
@@ -44,6 +46,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="shell">
       <PluginsBoot state={plugins} userId={user.id} />
+      <OfflineOwner id={hmac(`offline-owner:${user.id}`).slice(0, 32)} />
       <Sidebar plugins={pluginPages(plugins)} me={{ name: user.name, src: (() => { const v = avatarVersion(user.id); return v ? avatarUrl(user.id, v) : null; })() }} school={user.school_name} className={user.class_name} isAdmin={isManager(user)} slots={slots} unread={unreadCount(user.id)} study={aiEnabled() && !user.demo} duty={!!user.duty_enabled} board={!!user.board_enabled} boardNew={newPosts(user)} cash={!!user.cash_enabled || (isManager(user) && anyCash())} />
       <main className="main">{children}</main>
       <AppBridge signedIn />

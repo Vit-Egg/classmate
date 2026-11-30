@@ -3,7 +3,7 @@
 # Aplikace se na chvíli zastaví, aby byla záloha konzistentní. Použití na serveru: ./scripts/backup-full.sh [cílová-složka]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.lan.yml}"
+COMPOSE_FILE="${COMPOSE_FILE:-$( [ -f docker-compose.lan.yml ] && echo docker-compose.lan.yml || echo docker-compose.yml )}"
 DEST="${1:-/root/backups}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$DEST"; chmod 700 "$DEST"

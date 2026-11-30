@@ -5,7 +5,7 @@
 set -euo pipefail
 FILE="${1:-$(ls -1t /root/backups/classmate-2*.db 2>/dev/null | head -n1)}"
 [ -n "$FILE" ] && [ -s "$FILE" ] || { echo "Záloha nenalezena. Použití: $0 soubor.db" >&2; exit 1; }
-IMAGE="${CLASSMATE_IMAGE:-ghcr.io/classmatecz/classmate:latest}"
+IMAGE="${CLASSMATE_IMAGE:-ghcr.io/vit-egg/classmate:latest}"
 echo "Zkouším: $FILE ($(du -h "$FILE" | cut -f1))"
 docker run --rm --entrypoint node -v "$(readlink -f "$FILE")":/b/backup.db:ro "$IMAGE" -e "
 const D=require('better-sqlite3');

@@ -1,6 +1,6 @@
 /** Obnovení zapomenutého hesla e-mailem. Odkaz je podepsaný, platí hodinu a po změně hesla přestane platit. */
 import { audit } from "./audit";
-import { get, run, rateLimit } from "./db";
+import { get, run, rateLimit, tx } from "./db";
 import { hashPasswordAsync } from "./crypto";
 import { hmac } from "./crypto";
 import { layout } from "./email-notify";
@@ -52,10 +52,16 @@ export async function resetPassword(token: string, password: string): Promise<st
   if (!u) return "Odkaz je neplatný, vypršel, nebo už byl použit. Požádej o nový.";
   const weak = passwordProblem(password, u.email, u.name);
   if (weak) return weak;
-  run("UPDATE users SET password_hash = ?, email_confirmed_for = ? WHERE id = ?", await hashPasswordAsync(password), u.email, u.id); // kdo přečetl e-mail, adresu potvrdil
-  run("DELETE FROM sessions WHERE user_id = ?", u.id);
-  run("DELETE FROM oauth_tokens WHERE user_id = ?", u.id);
-  run("DELETE FROM app_devices WHERE user_id = ?", u.id);
+  const hash = await hashPasswordAsync(password); // výpočet mimo transakci
+  // podmíněný zápis podle původního otisku: souběžné použití téhož odkazu uspěje jen jednou, odhlášení proběhne ve stejné transakci
+  const changed = tx(() => {
+    if (!run("UPDATE users SET password_hash = ?, email_confirmed_for = ? WHERE id = ? AND password_hash = ?", hash, u.email, u.id, u.password_hash).changes) return false; // kdo přečetl e-mail, adresu potvrdil
+    run("DELETE FROM sessions WHERE user_id = ?", u.id);
+    run("DELETE FROM oauth_tokens WHERE user_id = ?", u.id);
+    run("DELETE FROM app_devices WHERE user_id = ?", u.id);
+    return true;
+  });
+  if (!changed) return "Odkaz je neplatný, vypršel, nebo už byl použit. Požádej o nový.";
   audit({ id: u.id, name: u.name }, "password_reset", { detail: "všechna zařízení odhlášena" });
   try {
     await sendMail({

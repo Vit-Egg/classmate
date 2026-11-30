@@ -8,8 +8,16 @@ let masterKey: Buffer | null = null;
 function key() {
   if (masterKey) return masterKey;
   let secret = process.env.APP_SECRET;
+  const file = path.join(dataDir(), ".secret");
+  // veřejně známá šablonová hodnota (ze starých šablon CasaOS) se nepovažuje za tajemství
+  const placeholder = !!secret && /^ZMEN_?ME/i.test(secret.trim());
+  if (placeholder) {
+    // existující instalace s hotovými šifrovanými daty musí dál běžet (jiný klíč by je znečitelnil), nová si vygeneruje vlastní klíč
+    const legacy = !fs.existsSync(file) && fs.existsSync(path.join(dataDir(), "classmate.db"));
+    if (legacy) console.error("[bezpečnost] APP_SECRET je veřejná šablonová hodnota. Nastav vlastní náhodný klíč (openssl rand -base64 48) a po změně znovu připoj uložené integrace, jinak jsou šifrovaná data chráněná klíčem, který zná každý.");
+    else secret = undefined;
+  }
   if (!secret) {
-    const file = path.join(dataDir(), ".secret");
     if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(48).toString("base64url"), { mode: 0o600 });
     secret = fs.readFileSync(file, "utf8").trim();
   }

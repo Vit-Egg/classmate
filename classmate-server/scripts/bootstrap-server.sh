@@ -19,8 +19,13 @@ read -r -p "GitHub uživatel [plojharsim]: " GU; GU="${GU:-plojharsim}"
 docker login ghcr.io -u "$GU"
 
 say "3/6 Repozitáře"
-[ -d /root/classmate-server ] || git clone https://github.com/classmatecz/classmate-server.git /root/classmate-server
-[ -d /root/classmate-landing ] || git clone https://github.com/classmatecz/classmate-landing.git /root/classmate-landing
+# aplikace: Vit-Egg/classmate (složka classmate-server) nebo Vit-Egg/classmate-for-selfhosting (složka full); CLASSMATE_REPO přepíše odkaz
+REPO="${CLASSMATE_REPO:-https://github.com/Vit-Egg/classmate.git}"
+SUBDIR="${CLASSMATE_SUBDIR:-classmate-server}"
+[ -d /root/classmate ] || git clone "$REPO" /root/classmate
+[ -e /root/classmate-server ] || ln -s "/root/classmate/$SUBDIR" /root/classmate-server
+# veřejný web (složka web/ s vlastním docker-compose.yml)
+[ -d /root/classmate-landing ] || git clone https://github.com/Vit-Egg/classmate.cz.git /root/classmate-landing
 
 say "4/6 Obnova dat"
 docker volume inspect classmate-data >/dev/null 2>&1 && { echo "Volume classmate-data už existuje, nepřepisuji (smaž ho, pokud chceš obnovit znovu)." >&2; exit 1; }
@@ -34,9 +39,10 @@ cp "$ENVFILE" /root/classmate-server/.env; chmod 600 /root/classmate-server/.env
 [ -n "$WEBENV" ] && [ -f "$WEBENV" ] && { cp "$WEBENV" /root/classmate-landing/.env; chmod 600 /root/classmate-landing/.env; } || [ -f /root/classmate-landing/.env ] || cp /root/classmate-landing/.env.example /root/classmate-landing/.env
 
 say "5/6 Spuštění serveru a webu"
-( cd /root/classmate-server && docker compose -f docker-compose.lan.yml pull && docker compose -f docker-compose.lan.yml up -d )
-( cd /root/classmate-landing && docker compose pull && docker compose up -d )
-for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1 && { echo "Server běží."; break; }; sleep 2; [ "$i" = 30 ] && { echo "Server neodpovídá, koukni do: cd /root/classmate-server && docker compose -f docker-compose.lan.yml logs" >&2; exit 1; }; done
+CF="$( [ -f /root/classmate-server/docker-compose.lan.yml ] && echo docker-compose.lan.yml || echo docker-compose.yml )"
+( cd /root/classmate-server && docker compose -f "$CF" pull --ignore-buildable 2>/dev/null; docker compose -f "$CF" up -d --build )
+( cd /root/classmate-landing/web && docker compose pull && docker compose up -d )
+for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1 && { echo "Server běží."; break; }; sleep 2; [ "$i" = 30 ] && { echo "Server neodpovídá, koukni do: cd /root/classmate-server && docker compose logs" >&2; exit 1; }; done
 
 say "6/6 Pravidelná záloha"
 mkdir -p /root/backups

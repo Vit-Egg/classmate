@@ -538,12 +538,12 @@ export function myPayments(user: User): MyPayment[] {
 
 const API = "https://api.stripe.com/v1";
 
-async function stripe<T = any>(key: string, method: "GET" | "POST", path: string, form?: Record<string, string>): Promise<T> {
+async function stripe<T = any>(key: string, method: "GET" | "POST", path: string, form?: Record<string, string>, idempotencyKey?: string): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API}${path}`, {
       method,
-      headers: { Authorization: `Bearer ${key}`, ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}), "Stripe-Version": "2024-06-20" },
+      headers: { Authorization: `Bearer ${key}`, ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}), "Stripe-Version": "2024-06-20", ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) },
       body: form ? new URLSearchParams(form).toString() : undefined,
       signal: AbortSignal.timeout(20_000),
       cache: "no-store",
@@ -576,6 +576,19 @@ export async function startCheckout(user: User, paymentId: number): Promise<stri
   if (!rateLimit(`cash:pay:${user.id}`, 20, 3600)) fail("Moc pokusů o platbu, zkus to za chvíli.");
   const base = siteUrl();
   const { total, fee } = cardTotal(p.amount_cents); // student platí cenu i s poplatkem Stripe, pokladníkovi zbyde přesně požadovaná částka
+  // jedna otevřená relace na platbu a částku: dvojklik, druhá karta nebo opakování po chybě znovu použijí stejnou, ne novou
+  const prev = get<{ session_id: string }>("SELECT session_id FROM cash_sessions WHERE payment_id = ? AND amount_cents = ? AND created_at > ? ORDER BY created_at DESC LIMIT 1", p.id, total, Date.now() - 22 * 3600 * 1000);
+  if (prev) {
+    try {
+      const o = await stripe<Session & { status?: string; url?: string }>(keys!.key, "GET", `/checkout/sessions/${encodeURIComponent(prev.session_id)}`);
+      if (o.status === "open" && o.url?.startsWith("https://checkout.stripe.com/")) return o.url;
+      if (o.status === "complete" && settle(p.class_id, o, "return")) fail("Tohle už máš zaplacené.");
+    } catch (e) {
+      if (e instanceof CashError && /zaplacen/.test(e.message)) throw e;
+      // stará relace se nedá načíst: založí se nová
+    }
+  }
+  const attempt = Math.floor(Date.now() / 600_000); // opakované volání v rámci 10 minut vrátí u Stripe tutéž relaci
   const s = await stripe<{ id: string; url?: string }>(keys!.key, "POST", "/checkout/sessions", {
     mode: "payment",
     locale: "cs",
@@ -588,7 +601,7 @@ export async function startCheckout(user: User, paymentId: number): Promise<stri
     ...(fee > 0 ? { "line_items[1][quantity]": "1", "line_items[1][price_data][currency]": "czk", "line_items[1][price_data][unit_amount]": String(fee), "line_items[1][price_data][product_data][name]": "Poplatek za platbu kartou" } : {}),
     success_url: `${base}/pokladna?stav=zaplaceno&s={CHECKOUT_SESSION_ID}`,
     cancel_url: `${base}/pokladna?stav=zruseno`,
-  });
+  }, `classmate-${p.id}-${total}-${attempt}`);
   if (!s.id || !s.url || !s.url.startsWith("https://checkout.stripe.com/")) return fail("Stripe vrátil neočekávanou odpověď.");
   run("INSERT INTO cash_sessions (session_id, payment_id, amount_cents, created_at) VALUES (?, ?, ?, ?)", s.id, p.id, total, Date.now()); // uložená je celková částka na kartě (i s poplatkem), podle ní se ověřuje zaplacení
   log(p.class_id, user.id, "stripe_start", p.title, null, p.id);
@@ -670,9 +683,13 @@ export function handleWebhook(classId: number, raw: string, signature: string | 
     return 400;
   }
   if (!ev.id || !/^evt_[A-Za-z0-9_]+$/.test(ev.id)) return 400;
-  if (run("INSERT OR IGNORE INTO cash_events (id, created_at) VALUES (?, ?)", ev.id, Date.now()).changes === 0) return 200; // už zpracováno
-  if ((ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded") && ev.data?.object) settle(classId, ev.data.object, "webhook");
-  return 200;
+  const id = ev.id;
+  // zápis o doručení a účetní změna jsou jedna transakce: když zpracování selže, event se nepovažuje za vyřízený a Stripe ho pošle znovu
+  return tx(() => {
+    if (run("INSERT OR IGNORE INTO cash_events (id, created_at) VALUES (?, ?)", id, Date.now()).changes === 0) return 200; // už zpracováno
+    if ((ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded") && ev.data?.object) settle(classId, ev.data.object, "webhook");
+    return 200;
+  });
 }
 
 /** Stejný původ požadavku (ochrana proti CSRF u přímých volání API): hlavička Origin musí patřit tomuhle serveru. */

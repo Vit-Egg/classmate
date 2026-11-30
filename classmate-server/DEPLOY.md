@@ -63,7 +63,7 @@ Databáze se při startu sama převede na novou verzi (migrace v `src/lib/migrat
 | Umělá inteligence (souhrny, studium) | klíče Google Gemini zadá vlastník ve Správě → Umělá inteligence |
 | Pokladna s platbou kartou | vlastník ve Správě → Přídavné moduly zapne Pokladnu a vloží klíče Stripe. Webhook ve Stripe nastav na adresu, kterou dialog ukáže. |
 | Todoist přes OAuth | `TODOIST_CLIENT_ID`, `TODOIST_CLIENT_SECRET` (bez nich jde Todoist propojit API tokenem) |
-| Push do Android aplikace | soubor účtu služby Firebase do `data/.fcm.json`, viz `classmate-app/docs/FIREBASE.md`. Bez něj aplikace zprávy zjišťuje sama. |
+| Push do Android aplikace | soubor účtu služby Firebase do `data/.fcm.json`. Bez něj aplikace zprávy zjišťuje sama. |
 | MCP a API pro AI asistenty | funguje samo, jen musí sedět `PUBLIC_URL` |
 
 ## Bezpečnost

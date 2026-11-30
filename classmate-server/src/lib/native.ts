@@ -1,4 +1,4 @@
-/** Most k nativní části mobilní aplikace (`window.ClassmateNative`). V prohlížeči neexistuje; popis kontraktu: classmate-app/docs/BRIDGE.md. */
+/** Most k nativní části mobilní aplikace (`window.ClassmateNative`). V prohlížeči neexistuje. */
 export type NativeInfo = {
   platform: "android" | "ios";
   version: string;

@@ -232,6 +232,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
             <div className="auto-cols" style={{ gap: 16 }}>
               {list.map((u) => {
                 const isAdmin = u.role === "admin" || !!u.is_owner;
+                const touchable = owner || u.id === me.id || !isAdmin; // účet vlastníka a jiných správců mění jen vlastník
                 const perms = parsePermissions(u.permissions);
                 return (
                   <div key={u.id} className={`card user-row${u.placeholder ? " compact" : ""}`}>
@@ -275,7 +276,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                                 <Submit>Uložit</Submit>
                               </ActionForm>
                             </Popover>
-                            {!u.is_owner && (
+                            {!u.is_owner && touchable && (
                               <Popover label="Změnit heslo">
                                 <ActionForm action={setUserPassword}>
                                   <input type="hidden" name="user" value={u.id} />
@@ -304,8 +305,8 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                         )}
                         <Popover label="Další">
                           <div className="pop-list">
-                            {members && <form action={signOutUser}><input type="hidden" name="user" value={u.id} /><button className="btn small">Odhlásit ze všech zařízení</button></form>}
-                            {members && u.totp_enabled ? <form action={resetUserTotp}><input type="hidden" name="user" value={u.id} /><ConfirmButton className="btn small" message={`Vypnout 2FA uživateli ${u.name}?`}>Vypnout 2FA</ConfirmButton></form> : null}
+                            {members && touchable && <form action={signOutUser}><input type="hidden" name="user" value={u.id} /><button className="btn small">Odhlásit ze všech zařízení</button></form>}
+                            {members && touchable && u.totp_enabled ? <form action={resetUserTotp}><input type="hidden" name="user" value={u.id} /><ConfirmButton className="btn small" message={`Vypnout 2FA uživateli ${u.name}?`}>Vypnout 2FA</ConfirmButton></form> : null}
                             {members && u.socials && u.socials !== "{}" && <form action={clearUserSocials}><input type="hidden" name="user" value={u.id} /><ConfirmButton className="btn small" message={`Smazat kontakty uživatele ${u.name}?`}>Smazat kontakty</ConfirmButton></form>}
                             {members && avatarVersion(u.id) != null && <form action={removeUserAvatar}><input type="hidden" name="user" value={u.id} /><ConfirmButton className="btn small" message={`Smazat profilovku uživatele ${u.name}?`}>Smazat profilovku</ConfirmButton></form>}
                             {can(me, "pokladna") && !!u.cash_enabled && <form action={setTreasurer}><input type="hidden" name="user" value={u.id} /><input type="hidden" name="on" value={u.treasurer ? "0" : "1"} /><button className="btn small">{u.treasurer ? "Odebrat pokladníka" : "Jmenovat pokladníkem"}</button></form>}
